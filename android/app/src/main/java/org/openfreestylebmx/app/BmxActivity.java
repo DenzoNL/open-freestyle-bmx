@@ -1,6 +1,12 @@
 package org.openfreestylebmx.app;
 
 import android.app.AlertDialog;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.os.Bundle;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
 import android.content.ContentResolver;
 import android.content.Intent;
 import android.database.Cursor;
@@ -30,6 +36,15 @@ public class BmxActivity extends SDLActivity {
     private static CountDownLatch sDone;
     private static boolean sResult;
     private static String sTarget;
+
+    private static native void nativeTouchState(float x, float y, int flags);
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        addContentView(new TouchControlsView(this),
+                new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
 
     @Override
     protected String[] getLibraries() {
@@ -201,4 +216,137 @@ public class BmxActivity extends SDLActivity {
         }
         f.delete();
     }
+
+    /* Transparent, multitouch overlay. The native input layer merges these values with a physical pad. */
+    private static final class TouchControlsView extends View {
+        private static final int STICK = 1, ACCEL = 2, BRAKE = 3;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private int stickId = -1, accelId = -1, brakeId = -1;
+        private float stickX, stickY;
+        private float normX, normY;
+
+        TouchControlsView(BmxActivity activity) {
+            super(activity);
+            setLayerType(View.LAYER_TYPE_HARDWARE, null);
+            paint.setTextAlign(Paint.Align.CENTER);
+            nativeTouchState(0f, 0f, 0);
+        }
+
+        private float stickRadius() { return Math.min(getWidth(), getHeight()) * 0.145f; }
+        private float stickCenterX() { return getWidth() * 0.18f; }
+        private float stickCenterY() { return getHeight() * 0.78f; }
+        private float buttonRadius() { return Math.min(getWidth(), getHeight()) * 0.105f; }
+        private float buttonX() { return getWidth() * 0.83f; }
+        private float accelY() { return getHeight() * 0.64f; }
+        private float brakeY() { return getHeight() * 0.86f; }
+
+        private void assign(MotionEvent e, int index) {
+            int id = e.getPointerId(index);
+            float x = e.getX(index), y = e.getY(index);
+            float dx = x - stickCenterX(), dy = y - stickCenterY();
+            float r = stickRadius() * 1.55f;
+            if (stickId < 0 && dx * dx + dy * dy <= r * r) {
+                stickId = id;
+                updateStick(x, y);
+            } else if (accelId < 0 && Math.abs(x - buttonX()) < buttonRadius() * 1.5f
+                    && Math.abs(y - accelY()) < buttonRadius() * 1.35f) {
+                accelId = id;
+            } else if (brakeId < 0 && Math.abs(x - buttonX()) < buttonRadius() * 1.5f
+                    && Math.abs(y - brakeY()) < buttonRadius() * 1.35f) {
+                brakeId = id;
+            }
+        }
+
+        private void updateStick(float x, float y) {
+            float r = stickRadius();
+            float dx = (x - stickCenterX()) / r, dy = (y - stickCenterY()) / r;
+            float length = (float)Math.sqrt(dx * dx + dy * dy);
+            if (length > 1f) { dx /= length; dy /= length; }
+            normX = dx;
+            normY = dy;
+            stickX = stickCenterX() + normX * r;
+            stickY = stickCenterY() + normY * r;
+        }
+
+        private void release(int id) {
+            if (stickId == id) { stickId = -1; normX = normY = 0f; }
+            if (accelId == id) accelId = -1;
+            if (brakeId == id) brakeId = -1;
+        }
+
+        private void publish() {
+            int flags = (stickId >= 0 ? 1 : 0) | (accelId >= 0 ? 2 : 0) | (brakeId >= 0 ? 4 : 0);
+            nativeTouchState(normX, normY, flags);
+            invalidate();
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            int action = event.getActionMasked();
+            int index = event.getActionIndex();
+            if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
+                assign(event, index);
+            } else if (action == MotionEvent.ACTION_MOVE) {
+                if (stickId >= 0) {
+                    int i = event.findPointerIndex(stickId);
+                    if (i >= 0) updateStick(event.getX(i), event.getY(i));
+                }
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP
+                    || action == MotionEvent.ACTION_CANCEL) {
+                if (action == MotionEvent.ACTION_CANCEL) {
+                    stickId = accelId = brakeId = -1;
+                    normX = normY = 0f;
+                } else {
+                    release(event.getPointerId(index));
+                }
+            } else {
+                return true;
+            }
+            publish();
+            return stickId >= 0 || accelId >= 0 || brakeId >= 0
+                    || action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL;
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float r = stickRadius();
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0x44333333);
+            canvas.drawCircle(stickCenterX(), stickCenterY(), r, paint);
+            paint.setColor(0x99ffffff);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Math.max(2f, r * 0.045f));
+            canvas.drawCircle(stickCenterX(), stickCenterY(), r, paint);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0xbbffffff);
+            float kx = stickId >= 0 ? stickX : stickCenterX();
+            float ky = stickId >= 0 ? stickY : stickCenterY();
+            canvas.drawCircle(kx, ky, r * 0.34f, paint);
+            drawButton(canvas, accelY(), "ACCELERATE", accelId >= 0);
+            drawButton(canvas, brakeY(), "BRAKE", brakeId >= 0);
+        }
+
+        private void drawButton(Canvas canvas, float cy, String label, boolean pressed) {
+            float r = buttonRadius();
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(pressed ? 0xcc55bb77 : 0x77555555);
+            canvas.drawCircle(buttonX(), cy, r, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Math.max(2f, r * 0.05f));
+            paint.setColor(0xccffffff);
+            canvas.drawCircle(buttonX(), cy, r, paint);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0xffffffff);
+            paint.setTextSize(Math.max(11f, r * 0.27f));
+            canvas.drawText(label, buttonX(), cy + r * 0.08f, paint);
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            nativeTouchState(0f, 0f, 0);
+            super.onDetachedFromWindow();
+        }
+    }
+
 }
