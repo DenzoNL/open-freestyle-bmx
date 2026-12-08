@@ -80,6 +80,11 @@ enum { kStick8WayDeadZone = 3277 }; /* 10% of 32767 */
 int bmxPadApplyStick8Way(const BmxPadSnapshot *pad, const BmxDiAxisProps props[kDiAxes],
                          BmxDiJoyState *state);
 
+/* Android's transparent touch overlay: normalized left-stick axes (-1..1) and flags bit 0=stick, bit 1=accelerate, bit 2=brake. */
+#if defined(__ANDROID__)
+void bmxAndroidTouchState(float x, float y, int flags);
+#endif
+
 /* Forgets the pad and every device (tests). */
 void bmxInputReset(void);
 
