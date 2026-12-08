@@ -602,7 +602,11 @@ static int padConnected(void)
         }
     }
     SDL_free(ids);
+#if defined(__ANDROID__)
+    return gPad.joystick != NULL || gTouchPadAvailable;
+#else
     return gPad.joystick != NULL;
+#endif
 }
 
 static const char *familyName(BmxPadFamily family)
@@ -679,6 +683,15 @@ static void padRead(BmxPadSnapshot *s)
                 s->gamepadButtons |= BIT(b);
             }
         }
+#if defined(__ANDROID__)
+        /* Keep physical buttons, but let the virtual stick and triggers supplement them. */
+        if (touchFlags & 1) {
+            s->leftX = (int16_t)(touchX * 32767.0f);
+            s->leftY = (int16_t)(touchY * 32767.0f);
+        }
+        if (touchFlags & 4) s->leftTrigger = 32767;
+        if (touchFlags & 2) s->rightTrigger = 32767;
+#endif
         return;
     }
     s->axisCount = SDL_GetNumJoystickAxes(gPad.joystick);
