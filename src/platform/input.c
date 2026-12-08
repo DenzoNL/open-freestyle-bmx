@@ -486,6 +486,32 @@ static struct {
     int present;
 } gPad;
 
+#if defined(__ANDROID__)
+/* Touch state is written by Android's UI thread and sampled by the game's input thread. */
+static SDL_SpinLock gTouchLock;
+static float gTouchX, gTouchY;
+static int gTouchFlags;
+static int gTouchEnabled = 1;
+
+void bmxAndroidTouchState(float x, float y, int flags)
+{
+    SDL_AtomicLock(&gTouchLock);
+    gTouchX = x < -1.0f ? -1.0f : (x > 1.0f ? 1.0f : x);
+    gTouchY = y < -1.0f ? -1.0f : (y > 1.0f ? 1.0f : y);
+    gTouchFlags = flags;
+    SDL_AtomicUnlock(&gTouchLock);
+}
+
+static void touchRead(float *x, float *y, int *flags)
+{
+    SDL_AtomicLock(&gTouchLock);
+    *x = gTouchX; *y = gTouchY; *flags = gTouchFlags;
+    SDL_AtomicUnlock(&gTouchLock);
+}
+#else
+#define gTouchEnabled 0
+#endif
+
 static int gScripted, gDpadSteering, gStick8Way, gStarted;
 /* BMX_REPLAY (src/native/replay.c): the recorded pad stands in, no real one is opened, the focus is ignored.
  */
