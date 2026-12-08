@@ -25,8 +25,18 @@
 #include "compat/product.h"
 #include "native/native.h"
 #include "platform/platform.h"
+#include "platform/input.h"
 
 static char gFolder[1024];
+/* Java touch overlay -> the platform input snapshot. */
+JNIEXPORT void JNICALL
+Java_org_openfreestylebmx_app_BmxActivity_nativeTouchState(JNIEnv *env, jclass cls, jfloat x, jfloat y, jint flags)
+{
+    (void)env;
+    (void)cls;
+    bmxAndroidTouchState((float)x, (float)y, (int)flags);
+}
+
 
 const char *bmxAndroidFolder(void)
 {
