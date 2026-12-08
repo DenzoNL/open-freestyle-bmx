@@ -17,6 +17,9 @@
  */
 #include <SDL3/SDL.h>
 #include <string.h>
+#if defined(__ANDROID__)
+#include <stdatomic.h>
+#endif
 
 #include "platform/input.h"
 #include "platform/platform.h"
@@ -488,18 +491,20 @@ static struct {
 
 #if defined(__ANDROID__)
 /* Touch state is written by Android's UI thread and sampled by the game's input thread. */
-static SDL_SpinLock gTouchLock;
+static atomic_flag gTouchLock = ATOMIC_FLAG_INIT;
+static void touchLock(void) { while (atomic_flag_test_and_set_explicit(&gTouchLock, memory_order_acquire)) {} }
+static void touchUnlock(void) { atomic_flag_clear_explicit(&gTouchLock, memory_order_release); }
 static float gTouchX, gTouchY;
 static int gTouchFlags;
 static int gTouchEnabled = 1;
 
 void bmxAndroidTouchState(float x, float y, int flags)
 {
-    SDL_AtomicLock(&gTouchLock);
+    touchLock();
     gTouchX = x < -1.0f ? -1.0f : (x > 1.0f ? 1.0f : x);
     gTouchY = y < -1.0f ? -1.0f : (y > 1.0f ? 1.0f : y);
     gTouchFlags = flags;
-    SDL_AtomicUnlock(&gTouchLock);
+    touchUnlock();
 }
 
 static void touchRead(float *x, float *y, int *flags)
