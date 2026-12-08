@@ -1,0 +1,35 @@
+name: Android test APK
+
+on:
+  push:
+    branches: [android/touch-controls]
+    paths:
+      - 'android/**'
+      - 'src/**'
+      - 'tools/**'
+      - 'flake.nix'
+      - 'CMakeLists.txt'
+      - '.github/workflows/android-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: android/touch-controls
+      - uses: cachix/install-nix-action@v30
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build debug APK
+        run: nix develop .#android --command bash android/build.sh debug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: open-freestyle-bmx-android-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
