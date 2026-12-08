@@ -496,7 +496,7 @@ static void touchLock(void) { while (atomic_flag_test_and_set_explicit(&gTouchLo
 static void touchUnlock(void) { atomic_flag_clear_explicit(&gTouchLock, memory_order_release); }
 static float gTouchX, gTouchY;
 static int gTouchFlags;
-static int gTouchEnabled = 1;
+static int gTouchPadAvailable = 1;
 
 void bmxAndroidTouchState(float x, float y, int flags)
 {
@@ -509,9 +509,9 @@ void bmxAndroidTouchState(float x, float y, int flags)
 
 static void touchRead(float *x, float *y, int *flags)
 {
-    SDL_AtomicLock(&gTouchLock);
+    touchLock();
     *x = gTouchX; *y = gTouchY; *flags = gTouchFlags;
-    SDL_AtomicUnlock(&gTouchLock);
+    touchUnlock();
 }
 #else
 #define gTouchEnabled 0
@@ -582,6 +582,12 @@ static int padConnected(void)
     if (gPad.joystick != NULL && SDL_JoystickConnected(gPad.joystick)) {
         return 1;
     }
+#if defined(__ANDROID__)
+    /* The Android touch controller is a real DirectInput device even without a hardware joystick. */
+    if (gTouchPadAvailable && gPad.joystick == NULL) {
+        return 1;
+    }
+#endif
     if (!gPad.present) {
         return 0;
     }
@@ -641,9 +647,22 @@ static void padStart(void)
 
 static void padRead(BmxPadSnapshot *s)
 {
+    float touchX = 0.0f, touchY = 0.0f;
+    int touchFlags = 0;
     memset(s, 0, sizeof *s);
     s->family = gPad.family;
+#if defined(__ANDROID__)
+    touchRead(&touchX, &touchY, &touchFlags);
+#endif
     if (gPad.joystick == NULL) {
+#if defined(__ANDROID__)
+        /* A touch-only device uses the positional layout expected by the game's unknown-pad profile. */
+        s->family = kBmxPadPositional;
+        s->leftX = (int16_t)(touchX * 32767.0f);
+        s->leftY = (int16_t)(touchY * 32767.0f);
+        s->leftTrigger = (touchFlags & 4) ? 32767 : 0;  /* brake -> L2 */
+        s->rightTrigger = (touchFlags & 2) ? 32767 : 0; /* accelerate -> R2 */
+#endif
         return;
     }
     if (gPad.family != kBmxPadGeneric) {
@@ -681,6 +700,26 @@ static void padRead(BmxPadSnapshot *s)
                            (SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_DPAD_DOWN) ? SDL_HAT_DOWN : 0) |
                            (SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_DPAD_LEFT) ? SDL_HAT_LEFT : 0));
     }
+#if defined(__ANDROID__)
+    /* Merge touch input with a connected pad: the on-screen stick overrides left-stick axes,
+     * while trigger buttons are ORed with physical trigger state. */
+    if (touchFlags & 1) {
+        s->leftX = (int16_t)(touchX * 32767.0f);
+        s->leftY = (int16_t)(touchY * 32767.0f);
+        if (s->family == kBmxPadGeneric && s->axisCount >= 2) {
+            s->axes[0] = s->leftX;
+            s->axes[1] = s->leftY;
+        }
+    }
+    if (touchFlags & 4) {
+        s->leftTrigger = 32767;
+        if (s->family == kBmxPadGeneric && s->buttonCount > 6) s->buttons[6] = 1;
+    }
+    if (touchFlags & 2) {
+        s->rightTrigger = 32767;
+        if (s->family == kBmxPadGeneric && s->buttonCount > 7) s->buttons[7] = 1;
+    }
+#endif
 }
 
 /* ---- the device objects ---- */
@@ -1165,6 +1204,14 @@ int32_t BMX_WINAPI bmxStandDirectInputCreateEx(void *instance, uint32_t version,
             bmxLog("input: scripted keyboard (BMX_KEYS), no pad, focus ignored\n");
         } else {
             padStart();
+#if defined(__ANDROID__)
+            if (!gPad.present) {
+                gPad.present = 1;
+                gPad.family = kBmxPadPositional;
+                SDL_snprintf(gPad.name, sizeof gPad.name, "%s", "Android touch controller");
+                bmxLog("input: Android touch controller available\n");
+            }
+#endif
         }
         if (bmxReplayMode() == 1) {
             BmxReplayPad pad;
@@ -1203,4 +1250,10 @@ void bmxInputReset(void)
     memset(gSeed, 0, sizeof gSeed);
     gProbe = NULL;
     gStarted = gScripted = gDpadSteering = gStick8Way = gDiRefs = 0;
+#if defined(__ANDROID__)
+    touchLock();
+    gTouchX = gTouchY = 0.0f;
+    gTouchFlags = 0;
+    touchUnlock();
+#endif
 }
