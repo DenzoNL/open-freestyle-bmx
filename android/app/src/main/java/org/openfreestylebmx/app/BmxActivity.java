@@ -233,7 +233,7 @@ public class BmxActivity extends SDLActivity {
     private static final class TouchControlsView extends View {
         private static final int STICK = -1, ACCEL = -2, BRAKE = -3;
         private static final String[] NAMES = {
-            "Left stick", "Accelerate", "Brake", "A", "B", "X", "Y",
+            "Left stick", "↑", "↓", "A", "B", "X", "Y",
             "L1", "R1", "L2", "R2", "Back", "Start"
         };
         private static final String[] MAP_NAMES = {
@@ -547,8 +547,6 @@ public class BmxActivity extends SDLActivity {
                 paint.setStyle(Paint.Style.FILL); paint.setColor(0xffffffff);
                 paint.setTextSize(Math.max(10*density,r*0.25f));
                 String label=c.id==0?"":c.label.toUpperCase(java.util.Locale.ROOT);
-                if(c.id==1)label="ACCEL";
-                if(c.id==2)label="BRAKE";
                 canvas.drawText(label,x,y+paint.getTextSize()*0.35f,paint);
                 if(editMode) { paint.setColor(0xffffcc55); canvas.drawCircle(x+r*0.72f,y-r*0.72f,4*density,paint); }
             }
