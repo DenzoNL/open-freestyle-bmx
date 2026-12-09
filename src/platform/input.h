@@ -54,7 +54,7 @@ typedef struct BmxPadSnapshot {
     uint64_t gamepadButtons;              /* bit n = SDL_GamepadButton n pressed */
     /* kBmxPadGeneric: the raw joystick */
     uint32_t touchButtons; /* Android virtual buttons, DirectInput button indices */
-    uint8_t touchDpad; /* Android virtual Up / Down directions; always steer the game's Y axis */
+    uint8_t touchDpad; /* Android virtual directions; always steer the game's X / Y axes */
     int axisCount, buttonCount;
     int16_t axes[kBmxPadMaxAxes];
     uint8_t buttons[kBmxPadMaxButtons];
@@ -82,7 +82,7 @@ enum { kStick8WayDeadZone = 3277 }; /* 10% of 32767 */
 int bmxPadApplyStick8Way(const BmxPadSnapshot *pad, const BmxDiAxisProps props[kDiAxes],
                          BmxDiJoyState *state);
 
-/* Android's transparent touch overlay: normalized left-stick axes (-1..1) and flags bit 0=stick, bit 1=accelerate, bit 2=brake. */
+/* Android touch overlay: flags bit 0=stick, 1=accelerate, 2=brake, 3=left, 4=right. */
 #if defined(__ANDROID__)
 void bmxAndroidTouchState(float x, float y, int flags, uint32_t buttons);
 #endif
