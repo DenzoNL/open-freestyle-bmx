@@ -17,6 +17,9 @@
  */
 #include <SDL3/SDL.h>
 #include <string.h>
+#if defined(__ANDROID__)
+#include <stdatomic.h>
+#endif
 
 #include "platform/input.h"
 #include "platform/platform.h"
@@ -207,6 +210,11 @@ void bmxPadToJoyState(const BmxPadSnapshot *pad, const BmxDiAxisProps props[kDiA
         }
         break;
     }
+#if defined(__ANDROID__)
+    for (int i = 0; i < 32; ++i) {
+        if (pad->touchButtons & BIT(i)) out->buttons[i] = 0x80;
+    }
+#endif
 }
 
 int bmxPadApplyDpad(uint8_t dpad, const BmxDiAxisProps props[kDiAxes], BmxDiJoyState *state)
@@ -486,6 +494,36 @@ static struct {
     int present;
 } gPad;
 
+#if defined(__ANDROID__)
+/* Touch state is written by Android's UI thread and sampled by the game's input thread. */
+static atomic_flag gTouchLock = ATOMIC_FLAG_INIT;
+static void touchLock(void) { while (atomic_flag_test_and_set_explicit(&gTouchLock, memory_order_acquire)) {} }
+static void touchUnlock(void) { atomic_flag_clear_explicit(&gTouchLock, memory_order_release); }
+static float gTouchX, gTouchY;
+static int gTouchFlags;
+static uint32_t gTouchButtons;
+static int gTouchPadAvailable = 1;
+
+void bmxAndroidTouchState(float x, float y, int flags, uint32_t buttons)
+{
+    touchLock();
+    gTouchX = x < -1.0f ? -1.0f : (x > 1.0f ? 1.0f : x);
+    gTouchY = y < -1.0f ? -1.0f : (y > 1.0f ? 1.0f : y);
+    gTouchFlags = flags;
+    gTouchButtons = buttons;
+    touchUnlock();
+}
+
+static void touchRead(float *x, float *y, int *flags, uint32_t *buttons)
+{
+    touchLock();
+    *x = gTouchX; *y = gTouchY; *flags = gTouchFlags; *buttons = gTouchButtons;
+    touchUnlock();
+}
+#else
+#define gTouchEnabled 0
+#endif
+
 static int gScripted, gDpadSteering, gStick8Way, gStarted;
 /* BMX_REPLAY (src/native/replay.c): the recorded pad stands in, no real one is opened, the focus is ignored.
  */
@@ -551,6 +589,12 @@ static int padConnected(void)
     if (gPad.joystick != NULL && SDL_JoystickConnected(gPad.joystick)) {
         return 1;
     }
+#if defined(__ANDROID__)
+    /* The Android touch controller is a real DirectInput device even without a hardware joystick. */
+    if (gTouchPadAvailable && gPad.joystick == NULL) {
+        return 1;
+    }
+#endif
     if (!gPad.present) {
         return 0;
     }
@@ -565,7 +609,11 @@ static int padConnected(void)
         }
     }
     SDL_free(ids);
+#if defined(__ANDROID__)
+    return gPad.joystick != NULL || gTouchPadAvailable;
+#else
     return gPad.joystick != NULL;
+#endif
 }
 
 static const char *familyName(BmxPadFamily family)
@@ -610,14 +658,46 @@ static void padStart(void)
 
 static void padRead(BmxPadSnapshot *s)
 {
+    float touchX = 0.0f, touchY = 0.0f;
+    int touchFlags = 0;
+    uint32_t touchButtons = 0;
     memset(s, 0, sizeof *s);
     s->family = gPad.family;
+#if defined(__ANDROID__)
+    touchRead(&touchX, &touchY, &touchFlags, &touchButtons);
+    /* Touch arrows and Up / Down are D-pad directions, never trigger buttons. */
+    if (touchFlags & 2) {
+        s->gamepadButtons |= BIT(SDL_GAMEPAD_BUTTON_DPAD_UP);
+        s->touchDpad |= SDL_HAT_UP;
+    }
+    if (touchFlags & 4) {
+        s->gamepadButtons |= BIT(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+        s->touchDpad |= SDL_HAT_DOWN;
+    }
+    if (touchFlags & 8) {
+        s->gamepadButtons |= BIT(SDL_GAMEPAD_BUTTON_DPAD_LEFT);
+        s->touchDpad |= SDL_HAT_LEFT;
+    }
+    if (touchFlags & 16) {
+        s->gamepadButtons |= BIT(SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
+        s->touchDpad |= SDL_HAT_RIGHT;
+    }
+#endif
     if (gPad.joystick == NULL) {
+#if defined(__ANDROID__)
+        /* A touch-only device uses the positional layout expected by the game's unknown-pad profile. */
+        s->family = kBmxPadPositional;
+        s->touchButtons = touchButtons;
+        s->leftX = (int16_t)(touchX * 32767.0f);
+        s->leftY = (int16_t)(touchY * 32767.0f);
+        /* D-pad directions are also exposed through POV below. */
+#endif
         return;
     }
     if (gPad.family != kBmxPadGeneric) {
         SDL_Gamepad *const g = gPad.gamepad;
 
+        s->touchButtons = touchButtons;
         s->leftX = SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFTX);
         s->leftY = SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFTY);
         s->rightX = SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHTX);
@@ -629,8 +709,16 @@ static void padRead(BmxPadSnapshot *s)
                 s->gamepadButtons |= BIT(b);
             }
         }
+#if defined(__ANDROID__)
+        /* Keep physical buttons, while the virtual stick and D-pad supplement them. */
+        if (touchFlags & 1) {
+            s->leftX = (int16_t)(touchX * 32767.0f);
+            s->leftY = (int16_t)(touchY * 32767.0f);
+        }
+#endif
         return;
     }
+    s->touchButtons = touchButtons;
     s->axisCount = SDL_GetNumJoystickAxes(gPad.joystick);
     s->buttonCount = SDL_GetNumJoystickButtons(gPad.joystick);
     for (int i = 0; i < s->axisCount && i < kBmxPadMaxAxes; i++) {
@@ -650,6 +738,33 @@ static void padRead(BmxPadSnapshot *s)
                            (SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_DPAD_DOWN) ? SDL_HAT_DOWN : 0) |
                            (SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_DPAD_LEFT) ? SDL_HAT_LEFT : 0));
     }
+#if defined(__ANDROID__)
+    /* Merge touch input with a connected pad: the on-screen stick / arrows supplement the physical pad. */
+    if (touchFlags & 1) {
+        s->leftX = (int16_t)(touchX * 32767.0f);
+        s->leftY = (int16_t)(touchY * 32767.0f);
+        if (s->family == kBmxPadGeneric && s->axisCount >= 2) {
+            s->axes[0] = s->leftX;
+            s->axes[1] = s->leftY;
+        }
+    }
+    if (touchFlags & 2) {
+        s->gamepadButtons |= BIT(SDL_GAMEPAD_BUTTON_DPAD_UP);
+        if (s->family == kBmxPadGeneric) s->hat |= SDL_HAT_UP;
+    }
+    if (touchFlags & 4) {
+        s->gamepadButtons |= BIT(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+        if (s->family == kBmxPadGeneric) s->hat |= SDL_HAT_DOWN;
+    }
+    if (touchFlags & 8) {
+        s->gamepadButtons |= BIT(SDL_GAMEPAD_BUTTON_DPAD_LEFT);
+        if (s->family == kBmxPadGeneric) s->hat |= SDL_HAT_LEFT;
+    }
+    if (touchFlags & 16) {
+        s->gamepadButtons |= BIT(SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
+        if (s->family == kBmxPadGeneric) s->hat |= SDL_HAT_RIGHT;
+    }
+#endif
 }
 
 /* ---- the device objects ---- */
@@ -897,12 +1012,13 @@ static BmxHresult BMX_WINAPI devGetDeviceState(BmxDiDevice *self, uint32_t size,
         r = joyState(d, size, &state, &pad);
         bmxCheckJoyState(d->check, r, r == kDiOk ? &state : NULL, &pad);
         if (r == kDiOk) {
-            const uint8_t dpadNow = gDpadSteering ? bmxPadDpad(&pad) : 0;
+            /* Touch Up / Down must work even when optional physical d-pad steering is disabled. */
+            const uint8_t dpadNow = (gDpadSteering ? bmxPadDpad(&pad) : 0) | pad.touchDpad;
 
             if (gStick8Way && dpadNow == 0) {
                 (void)bmxPadApplyStick8Way(&pad, d->props, &state);
             }
-            if (gDpadSteering) {
+            if (gDpadSteering || pad.touchDpad != 0) {
                 static uint8_t lastDpad;
                 static int lines;
                 const uint8_t dpad = dpadNow;
@@ -1134,6 +1250,14 @@ int32_t BMX_WINAPI bmxStandDirectInputCreateEx(void *instance, uint32_t version,
             bmxLog("input: scripted keyboard (BMX_KEYS), no pad, focus ignored\n");
         } else {
             padStart();
+#if defined(__ANDROID__)
+            if (!gPad.present) {
+                gPad.present = 1;
+                gPad.family = kBmxPadPositional;
+                SDL_snprintf(gPad.name, sizeof gPad.name, "%s", "Android touch controller");
+                bmxLog("input: Android touch controller available\n");
+            }
+#endif
         }
         if (bmxReplayMode() == 1) {
             BmxReplayPad pad;
@@ -1172,4 +1296,11 @@ void bmxInputReset(void)
     memset(gSeed, 0, sizeof gSeed);
     gProbe = NULL;
     gStarted = gScripted = gDpadSteering = gStick8Way = gDiRefs = 0;
+#if defined(__ANDROID__)
+    touchLock();
+    gTouchX = gTouchY = 0.0f;
+    gTouchFlags = 0;
+    gTouchButtons = 0;
+    touchUnlock();
+#endif
 }
