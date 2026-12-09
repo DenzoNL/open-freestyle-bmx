@@ -420,7 +420,7 @@ public class BmxActivity extends SDLActivity {
             };
             for(Control c:controls) {
                 c.x=defaults[c.id][0]; c.y=defaults[c.id][1]; c.size=defaults[c.id][2];
-                c.visible=true; c.mapping=DEFAULT_MAP[c.id]; saveControl(c);
+                c.visible=true; c.alpha=1.0f; c.mapping=DEFAULT_MAP[c.id]; saveControl(c);
             }
             opacity=0.72f; sensitivity=1f; deadZone=0.08f;
             prefs.edit().putFloat("opacity",opacity).putFloat("sensitivity",sensitivity)
