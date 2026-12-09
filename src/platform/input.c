@@ -666,8 +666,14 @@ static void padRead(BmxPadSnapshot *s)
 #if defined(__ANDROID__)
     touchRead(&touchX, &touchY, &touchFlags, &touchButtons);
     /* Touch accelerate/brake are D-pad directions (Up / Down), never trigger buttons. */
-    if (touchFlags & 2) s->gamepadButtons |= BIT(SDL_GAMEPAD_BUTTON_DPAD_UP);
-    if (touchFlags & 4) s->gamepadButtons |= BIT(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+    if (touchFlags & 2) {
+        s->gamepadButtons |= BIT(SDL_GAMEPAD_BUTTON_DPAD_UP);
+        s->touchDpad |= SDL_HAT_UP;
+    }
+    if (touchFlags & 4) {
+        s->gamepadButtons |= BIT(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+        s->touchDpad |= SDL_HAT_DOWN;
+    }
 #endif
     if (gPad.joystick == NULL) {
 #if defined(__ANDROID__)
@@ -991,7 +997,8 @@ static BmxHresult BMX_WINAPI devGetDeviceState(BmxDiDevice *self, uint32_t size,
         r = joyState(d, size, &state, &pad);
         bmxCheckJoyState(d->check, r, r == kDiOk ? &state : NULL, &pad);
         if (r == kDiOk) {
-            const uint8_t dpadNow = gDpadSteering ? bmxPadDpad(&pad) : 0;
+            /* Touch Up / Down must work even when optional physical d-pad steering is disabled. */
+            const uint8_t dpadNow = (gDpadSteering ? bmxPadDpad(&pad) : 0) | pad.touchDpad;
 
             if (gStick8Way && dpadNow == 0) {
                 (void)bmxPadApplyStick8Way(&pad, d->props, &state);
