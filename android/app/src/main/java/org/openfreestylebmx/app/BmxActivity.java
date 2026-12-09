@@ -464,7 +464,6 @@ public class BmxActivity extends SDLActivity {
         }
 
         private void resetLayout() {
-            prefs.edit().clear().apply();
             float[][] defaults = {
                 {0.16f,0.78f,0.145f}, {0.84f,0.70f,0.095f}, {0.84f,0.88f,0.095f},
                 {0.83f,0.43f,0.065f}, {0.91f,0.52f,0.065f}, {0.75f,0.52f,0.065f},
