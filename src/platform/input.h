@@ -54,6 +54,7 @@ typedef struct BmxPadSnapshot {
     uint64_t gamepadButtons;              /* bit n = SDL_GamepadButton n pressed */
     /* kBmxPadGeneric: the raw joystick */
     uint32_t touchButtons; /* Android virtual buttons, DirectInput button indices */
+    uint8_t touchDpad; /* Android virtual Up / Down directions; always steer the game's Y axis */
     int axisCount, buttonCount;
     int16_t axes[kBmxPadMaxAxes];
     uint8_t buttons[kBmxPadMaxButtons];
