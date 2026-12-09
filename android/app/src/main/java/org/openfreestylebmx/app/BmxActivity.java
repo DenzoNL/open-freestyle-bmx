@@ -45,7 +45,7 @@ public class BmxActivity extends SDLActivity {
     private static boolean sResult;
     private static String sTarget;
 
-    private static native void nativeTouchState(float x, float y, int flags);
+    private static native void nativeTouchState(float x, float y, int flags, int buttons);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
