@@ -15,6 +15,7 @@ import android.widget.CheckBox;
 import android.widget.Spinner;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.EditText;
 import android.content.ContentResolver;
 import android.content.Intent;
 import android.database.Cursor;
@@ -350,7 +351,7 @@ public class BmxActivity extends SDLActivity {
 
         private void openSettings() {
             final String[] items={"Toggle layout editing","Configure a control","Overall opacity",
-                "Joystick sensitivity","Joystick dead zone","Reset layout"};
+                "Joystick sensitivity","Joystick dead zone","Save layout profile","Load layout profile","Reset layout"};
             new AlertDialog.Builder(getContext()).setTitle("Touch controls")
                 .setItems(items,(dialog,which)->{
                     if(which==0){ editMode=!editMode; editing=-1; invalidate(); }
@@ -358,6 +359,8 @@ public class BmxActivity extends SDLActivity {
                     else if(which==2) adjustGlobal("Overlay opacity",opacity,0.15f,1.0f,"opacity");
                     else if(which==3) adjustGlobal("Joystick sensitivity",sensitivity,0.25f,2.0f,"sensitivity");
                     else if(which==4) adjustGlobal("Joystick dead zone",deadZone,0.0f,0.35f,"deadZone");
+                    else if(which==5) saveProfile();
+                    else if(which==6) loadProfile();
                     else resetLayout();
                 }).show();
         }
@@ -407,6 +410,57 @@ public class BmxActivity extends SDLActivity {
                     else deadZone=v;
                     prefs.edit().putFloat(key,v).apply(); invalidate();
                 }).setNegativeButton("Cancel",null).show();
+        }
+
+        private void saveProfile() {
+            EditText name=new EditText(getContext());
+            name.setSingleLine(true);
+            name.setHint("Layout name");
+            new AlertDialog.Builder(getContext()).setTitle("Save layout profile").setView(name)
+                .setPositiveButton("Save",(d,w)->{
+                    String label=name.getText().toString().trim();
+                    if(label.isEmpty()) return;
+                    String prefix="profile."+label+".";
+                    SharedPreferences.Editor editor=prefs.edit();
+                    editor.putFloat(prefix+"opacity",opacity).putFloat(prefix+"sensitivity",sensitivity)
+                        .putFloat(prefix+"deadZone",deadZone);
+                    for(Control c:controls) {
+                        String p=prefix+"control."+c.id+".";
+                        editor.putFloat(p+"x",c.x).putFloat(p+"y",c.y).putFloat(p+"size",c.size)
+                            .putFloat(p+"alpha",c.alpha).putBoolean(p+"visible",c.visible)
+                            .putInt(p+"map",c.mapping);
+                    }
+                    java.util.Set<String> names=new java.util.HashSet<>(prefs.getStringSet("profiles",new java.util.HashSet<>()));
+                    names.add(label);
+                    editor.putStringSet("profiles",names).apply();
+                }).setNegativeButton("Cancel",null).show();
+        }
+
+        private void loadProfile() {
+            java.util.Set<String> names=prefs.getStringSet("profiles",new java.util.HashSet<>());
+            if(names.isEmpty()) {
+                new AlertDialog.Builder(getContext()).setMessage("No saved layout profiles yet.")
+                    .setPositiveButton("OK",null).show();
+                return;
+            }
+            String[] labels=names.toArray(new String[0]);
+            java.util.Arrays.sort(labels,String.CASE_INSENSITIVE_ORDER);
+            new AlertDialog.Builder(getContext()).setTitle("Load layout profile").setItems(labels,(d,which)->{
+                String prefix="profile."+labels[which]+".";
+                for(Control c:controls) {
+                    String p=prefix+"control."+c.id+".";
+                    c.x=prefs.getFloat(p+"x",c.x); c.y=prefs.getFloat(p+"y",c.y);
+                    c.size=prefs.getFloat(p+"size",c.size); c.alpha=prefs.getFloat(p+"alpha",c.alpha);
+                    c.visible=prefs.getBoolean(p+"visible",c.visible);
+                    c.mapping=prefs.getInt(p+"map",c.mapping); saveControl(c);
+                }
+                opacity=prefs.getFloat(prefix+"opacity",opacity);
+                sensitivity=prefs.getFloat(prefix+"sensitivity",sensitivity);
+                deadZone=prefs.getFloat(prefix+"deadZone",deadZone);
+                prefs.edit().putFloat("opacity",opacity).putFloat("sensitivity",sensitivity)
+                    .putFloat("deadZone",deadZone).apply();
+                invalidate();
+            }).show();
         }
 
         private void resetLayout() {
