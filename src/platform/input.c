@@ -737,11 +737,17 @@ static void padRead(BmxPadSnapshot *s)
     }
     if (touchFlags & 4) {
         s->leftTrigger = 32767;
-        if (s->family == kBmxPadGeneric && s->buttonCount > 6) s->buttons[6] = 1;
+        if (s->family == kBmxPadGeneric) {
+            s->touchButtons |= BIT(6);
+            if (s->buttonCount > 6) s->buttons[6] = 1;
+        }
     }
     if (touchFlags & 2) {
         s->rightTrigger = 32767;
-        if (s->family == kBmxPadGeneric && s->buttonCount > 7) s->buttons[7] = 1;
+        if (s->family == kBmxPadGeneric) {
+            s->touchButtons |= BIT(7);
+            if (s->buttonCount > 7) s->buttons[7] = 1;
+        }
     }
 #endif
 }
