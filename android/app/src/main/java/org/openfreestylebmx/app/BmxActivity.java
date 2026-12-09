@@ -382,7 +382,7 @@ public class BmxActivity extends SDLActivity {
             Spinner mapping=new Spinner(getContext());
             mapping.setAdapter(new ArrayAdapter<>(getContext(),android.R.layout.simple_spinner_dropdown_item,MAP_NAMES));
             mapping.setSelection(Math.max(0,Math.min(13,c.mapping))); box.addView(mapping);
-            if(c.id<=BRAKE) { mapLabel.setVisibility(GONE); mapping.setVisibility(GONE); }
+            if(c.id<=2) { mapLabel.setVisibility(View.GONE); mapping.setVisibility(View.GONE); }
             new AlertDialog.Builder(getContext()).setTitle(c.label).setView(box)
                 .setPositiveButton("Save",(d,w)->{
                     c.visible=shown.isChecked();
@@ -413,7 +413,7 @@ public class BmxActivity extends SDLActivity {
                 c.x=c.id==STICK?0.16f:(c.id==ACCEL||c.id==BRAKE?0.84f:0.5f);
                 c.y=0.5f; c.visible=true;
                 c.size=c.id==STICK?0.145f:0.065f;
-                c.mapping=DEFAULT_MAP[c.id+3 < 0 ? 0 : c.id];
+                c.mapping=DEFAULT_MAP[c.id];
                 saveControl(c);
             }
             opacity=0.72f; sensitivity=1f; deadZone=0.08f;
@@ -482,6 +482,7 @@ public class BmxActivity extends SDLActivity {
                 int a=(int)(opacity*150);
                 paint.setColor(active!=0?0xcc55bb77:(a<<24)|0x00555555);
                 canvas.drawCircle(x,y,r,paint);
+                if(c.id==0) { paint.setColor(0xbbffffff); canvas.drawCircle(x+normX*r*0.62f,y+normY*r*0.62f,r*0.32f,paint); }
                 paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(Math.max(2*density,r*0.045f));
                 paint.setColor(0xccffffff); canvas.drawCircle(x,y,r,paint);
                 paint.setStyle(Paint.Style.FILL); paint.setColor(0xffffffff);
@@ -501,5 +502,4 @@ public class BmxActivity extends SDLActivity {
             super.onDetachedFromWindow();
         }
     }
-}
 }
