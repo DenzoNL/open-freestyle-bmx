@@ -7,6 +7,14 @@ import android.os.Bundle;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.content.SharedPreferences;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.SeekBar;
+import android.widget.CheckBox;
+import android.widget.Spinner;
+import android.widget.ArrayAdapter;
+import android.widget.Button;
 import android.content.ContentResolver;
 import android.content.Intent;
 import android.database.Cursor;
@@ -217,136 +225,281 @@ public class BmxActivity extends SDLActivity {
         f.delete();
     }
 
-    /* Transparent, multitouch overlay. The native input layer merges these values with a physical pad. */
+    /*
+     * Customizable multitouch controller. Layout and mappings are stored in SharedPreferences,
+     * independently of Android's physical-controller detection.
+     */
     private static final class TouchControlsView extends View {
-        private static final int STICK = 1, ACCEL = 2, BRAKE = 3;
+        private static final int STICK = -1, ACCEL = -2, BRAKE = -3;
+        private static final String[] NAMES = {
+            "Left stick", "Accelerate", "Brake", "A", "B", "X", "Y",
+            "L1", "R1", "L2", "R2", "Back", "Start"
+        };
+        private static final String[] MAP_NAMES = {
+            "Button 1", "Button 2", "Button 3", "Button 4", "Button 5", "Button 6",
+            "Button 7", "Button 8", "Button 9", "Button 10", "Button 11", "Button 12",
+            "Button 13", "Button 14"
+        };
+        private static final int[] DEFAULT_MAP = {-1,-1,-1,1,2,0,3,4,5,6,7,8,9};
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private int stickId = -1, accelId = -1, brakeId = -1;
-        private float stickX, stickY;
-        private float normX, normY;
+        private final SharedPreferences prefs;
+        private final Control[] controls = new Control[NAMES.length];
+        private final java.util.HashMap<Integer, Integer> pointers = new java.util.HashMap<>();
+        private boolean editMode;
+        private int editing = -1;
+        private float dragDx, dragDy;
+        private float stickX, stickY, normX, normY;
+        private float sensitivity = 1.0f, deadZone = 0.08f;
+        private float opacity = 0.72f;
+        private float density;
+
+        private static final class Control {
+            final int id;
+            String label;
+            float x, y, size;
+            boolean visible = true;
+            int mapping;
+            Control(int id, String label, float x, float y, float size, int mapping) {
+                this.id=id; this.label=label; this.x=x; this.y=y; this.size=size; this.mapping=mapping;
+            }
+        }
 
         TouchControlsView(BmxActivity activity) {
             super(activity);
+            prefs = activity.getSharedPreferences("touch-controls", MODE_PRIVATE);
+            density = getResources().getDisplayMetrics().density;
             setLayerType(View.LAYER_TYPE_HARDWARE, null);
             paint.setTextAlign(Paint.Align.CENTER);
-            nativeTouchState(0f, 0f, 0);
-        }
-
-        private float stickRadius() { return Math.min(getWidth(), getHeight()) * 0.145f; }
-        private float stickCenterX() { return getWidth() * 0.18f; }
-        private float stickCenterY() { return getHeight() * 0.78f; }
-        private float buttonRadius() { return Math.min(getWidth(), getHeight()) * 0.105f; }
-        private float buttonX() { return getWidth() * 0.83f; }
-        private float accelY() { return getHeight() * 0.64f; }
-        private float brakeY() { return getHeight() * 0.86f; }
-
-        private void assign(MotionEvent e, int index) {
-            int id = e.getPointerId(index);
-            float x = e.getX(index), y = e.getY(index);
-            float dx = x - stickCenterX(), dy = y - stickCenterY();
-            float r = stickRadius() * 1.55f;
-            if (stickId < 0 && dx * dx + dy * dy <= r * r) {
-                stickId = id;
-                updateStick(x, y);
-            } else if (accelId < 0 && Math.abs(x - buttonX()) < buttonRadius() * 1.5f
-                    && Math.abs(y - accelY()) < buttonRadius() * 1.35f) {
-                accelId = id;
-            } else if (brakeId < 0 && Math.abs(x - buttonX()) < buttonRadius() * 1.5f
-                    && Math.abs(y - brakeY()) < buttonRadius() * 1.35f) {
-                brakeId = id;
+            float[][] positions = {
+                {0.16f,0.78f,0.145f}, {0.84f,0.70f,0.095f}, {0.84f,0.88f,0.095f},
+                {0.83f,0.43f,0.065f}, {0.91f,0.52f,0.065f}, {0.75f,0.52f,0.065f},
+                {0.83f,0.61f,0.065f}, {0.16f,0.16f,0.060f}, {0.84f,0.16f,0.060f},
+                {0.28f,0.16f,0.060f}, {0.72f,0.16f,0.060f}, {0.43f,0.09f,0.052f},
+                {0.57f,0.09f,0.052f}
+            };
+            for (int i=0;i<controls.length;i++) {
+                controls[i] = new Control(i, NAMES[i], positions[i][0], positions[i][1],
+                        positions[i][2], DEFAULT_MAP[i]);
+                loadControl(controls[i]);
             }
+            opacity = prefs.getFloat("opacity", opacity);
+            sensitivity = prefs.getFloat("sensitivity", sensitivity);
+            deadZone = prefs.getFloat("deadZone", deadZone);
+            nativeTouchState(0f,0f,0,0);
         }
 
-        private void updateStick(float x, float y) {
-            float r = stickRadius();
-            float dx = (x - stickCenterX()) / r, dy = (y - stickCenterY()) / r;
-            float length = (float)Math.sqrt(dx * dx + dy * dy);
-            if (length > 1f) { dx /= length; dy /= length; }
-            normX = dx;
-            normY = dy;
-            stickX = stickCenterX() + normX * r;
-            stickY = stickCenterY() + normY * r;
+        private void loadControl(Control c) {
+            c.x=prefs.getFloat("x"+c.id,c.x);
+            c.y=prefs.getFloat("y"+c.id,c.y);
+            c.size=prefs.getFloat("size"+c.id,c.size);
+            c.visible=prefs.getBoolean("visible"+c.id,c.visible);
+            c.mapping=prefs.getInt("map"+c.id,c.mapping);
         }
-
-        private void release(int id) {
-            if (stickId == id) { stickId = -1; normX = normY = 0f; }
-            if (accelId == id) accelId = -1;
-            if (brakeId == id) brakeId = -1;
+        private void saveControl(Control c) {
+            prefs.edit().putFloat("x"+c.id,c.x).putFloat("y"+c.id,c.y)
+                .putFloat("size"+c.id,c.size).putBoolean("visible"+c.id,c.visible)
+                .putInt("map"+c.id,c.mapping).apply();
         }
+        private float px(Control c) { return c.x*getWidth(); }
+        private float py(Control c) { return c.y*getHeight(); }
+        private float radius(Control c) { return Math.max(18*density, c.size*Math.min(getWidth(),getHeight())); }
 
         private void publish() {
-            int flags = (stickId >= 0 ? 1 : 0) | (accelId >= 0 ? 2 : 0) | (brakeId >= 0 ? 4 : 0);
-            nativeTouchState(normX, normY, flags);
+            int flags=(pointers.containsValue(STICK)?1:0) |
+                (pointers.containsValue(ACCEL)?2:0) | (pointers.containsValue(BRAKE)?4:0);
+            int buttons=0;
+            for (Integer id : pointers.values()) {
+                if (id>=0 && id<32) buttons |= (1<<id);
+            }
+            nativeTouchState(normX,normY,flags,buttons);
             invalidate();
         }
 
-        @Override
-        public boolean onTouchEvent(MotionEvent event) {
-            int action = event.getActionMasked();
-            int index = event.getActionIndex();
-            if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
-                assign(event, index);
-            } else if (action == MotionEvent.ACTION_MOVE) {
-                if (stickId >= 0) {
-                    int i = event.findPointerIndex(stickId);
-                    if (i >= 0) updateStick(event.getX(i), event.getY(i));
-                }
-            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP
-                    || action == MotionEvent.ACTION_CANCEL) {
-                if (action == MotionEvent.ACTION_CANCEL) {
-                    stickId = accelId = brakeId = -1;
-                    normX = normY = 0f;
+        private int hit(float x,float y) {
+            int best=-1;
+            float bestDistance=Float.MAX_VALUE;
+            for (Control c:controls) {
+                if (!c.visible) continue;
+                float dx=x-px(c),dy=y-py(c);
+                float r=radius(c)*1.45f;
+                float d=dx*dx+dy*dy;
+                if (d<=r*r && d<bestDistance) { best=c.id; bestDistance=d; }
+            }
+            return best;
+        }
+
+        private void updateStick(float x,float y) {
+            Control c=controls[0];
+            float r=radius(c);
+            float dx=(x-px(c))/r, dy=(y-py(c))/r;
+            float len=(float)Math.sqrt(dx*dx+dy*dy);
+            if (len>1f) { dx/=len; dy/=len; }
+            float rawLen=(float)Math.sqrt(dx*dx+dy*dy);
+            if (rawLen<deadZone) { dx=0; dy=0; }
+            else {
+                float scaled=(rawLen-deadZone)/(1f-deadZone);
+                float factor=Math.min(1f,scaled/Math.max(rawLen,0.001f))*sensitivity;
+                factor=Math.min(1f,factor);
+                dx*=factor; dy*=factor;
+            }
+            normX=dx; normY=dy;
+            stickX=px(c)+dx*r; stickY=py(c)+dy*r;
+        }
+
+        private void openSettings() {
+            final String[] items={"Toggle layout editing","Configure a control","Overall opacity",
+                "Joystick sensitivity","Joystick dead zone","Reset layout"};
+            new AlertDialog.Builder(getContext()).setTitle("Touch controls")
+                .setItems(items,(dialog,which)->{
+                    if(which==0){ editMode=!editMode; editing=-1; invalidate(); }
+                    else if(which==1) chooseControl();
+                    else if(which==2) adjustGlobal("Overlay opacity",opacity,0.15f,1.0f,"opacity");
+                    else if(which==3) adjustGlobal("Joystick sensitivity",sensitivity,0.25f,2.0f,"sensitivity");
+                    else if(which==4) adjustGlobal("Joystick dead zone",deadZone,0.0f,0.35f,"deadZone");
+                    else resetLayout();
+                }).show();
+        }
+
+        private void chooseControl() {
+            new AlertDialog.Builder(getContext()).setTitle("Choose control")
+                .setItems(NAMES,(d,which)->editControl(which)).show();
+        }
+
+        private void editControl(int index) {
+            Control c=controls[index];
+            LinearLayout box=new LinearLayout(getContext());
+            box.setOrientation(LinearLayout.VERTICAL);
+            box.setPadding((int)(20*density),(int)(8*density),(int)(20*density),(int)(8*density));
+            CheckBox shown=new CheckBox(getContext());
+            shown.setText("Show this control"); shown.setChecked(c.visible); box.addView(shown);
+            TextView sizeLabel=new TextView(getContext()); sizeLabel.setText("Size"); box.addView(sizeLabel);
+            SeekBar size=new SeekBar(getContext()); size.setMax(100);
+            size.setProgress(Math.max(0,Math.min(100,(int)(c.size*400)))); box.addView(size);
+            TextView alphaLabel=new TextView(getContext()); alphaLabel.setText("Opacity"); box.addView(alphaLabel);
+            SeekBar alpha=new SeekBar(getContext()); alpha.setMax(100);
+            alpha.setProgress((int)(opacity*100)); box.addView(alpha);
+            TextView mapLabel=new TextView(getContext()); mapLabel.setText("Game button mapping"); box.addView(mapLabel);
+            Spinner mapping=new Spinner(getContext());
+            mapping.setAdapter(new ArrayAdapter<>(getContext(),android.R.layout.simple_spinner_dropdown_item,MAP_NAMES));
+            mapping.setSelection(Math.max(0,Math.min(13,c.mapping))); box.addView(mapping);
+            if(c.id<=BRAKE) { mapLabel.setVisibility(GONE); mapping.setVisibility(GONE); }
+            new AlertDialog.Builder(getContext()).setTitle(c.label).setView(box)
+                .setPositiveButton("Save",(d,w)->{
+                    c.visible=shown.isChecked();
+                    c.size=Math.max(0.035f,size.getProgress()/400f);
+                    opacity=alpha.getProgress()/100f;
+                    if(c.id>=0)c.mapping=mapping.getSelectedItemPosition();
+                    saveControl(c); prefs.edit().putFloat("opacity",opacity).apply(); invalidate();
+                }).setNegativeButton("Cancel",null).show();
+        }
+
+        private void adjustGlobal(String title,float value,float min,float max,String key) {
+            LinearLayout box=new LinearLayout(getContext()); box.setPadding(24,8,24,8);
+            SeekBar bar=new SeekBar(getContext()); bar.setMax(1000);
+            bar.setProgress((int)((value-min)/(max-min)*1000)); box.addView(bar);
+            new AlertDialog.Builder(getContext()).setTitle(title).setView(box)
+                .setPositiveButton("Save",(d,w)->{
+                    float v=min+(max-min)*bar.getProgress()/1000f;
+                    if(key.equals("opacity"))opacity=v;
+                    else if(key.equals("sensitivity"))sensitivity=v;
+                    else deadZone=v;
+                    prefs.edit().putFloat(key,v).apply(); invalidate();
+                }).setNegativeButton("Cancel",null).show();
+        }
+
+        private void resetLayout() {
+            prefs.edit().clear().apply();
+            for(Control c:controls) {
+                c.x=c.id==STICK?0.16f:(c.id==ACCEL||c.id==BRAKE?0.84f:0.5f);
+                c.y=0.5f; c.visible=true;
+                c.size=c.id==STICK?0.145f:0.065f;
+                c.mapping=DEFAULT_MAP[c.id+3 < 0 ? 0 : c.id];
+                saveControl(c);
+            }
+            opacity=0.72f; sensitivity=1f; deadZone=0.08f;
+            prefs.edit().putFloat("opacity",opacity).putFloat("sensitivity",sensitivity)
+                .putFloat("deadZone",deadZone).apply();
+            invalidate();
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            int action=e.getActionMasked(), index=e.getActionIndex(), pointer=e.getPointerId(index);
+            if(action==MotionEvent.ACTION_DOWN || action==MotionEvent.ACTION_POINTER_DOWN) {
+                float x=e.getX(index),y=e.getY(index);
+                if(x>getWidth()-64*density && y<64*density) { openSettings(); return true; }
+                int id=hit(x,y);
+                if(id<0)return true;
+                if(editMode) {
+                    editing=id; dragDx=x-px(controls[id]); dragDy=y-py(controls[id]);
                 } else {
-                    release(event.getPointerId(index));
+                    Control c=controls[id];
+                    int value=id==STICK?STICK:(id==ACCEL?ACCEL:(id==BRAKE?BRAKE:c.mapping));
+                    pointers.put(pointer,value);
+                    if(id==STICK)updateStick(x,y);
                 }
-            } else {
+                publish(); return true;
+            }
+            if(action==MotionEvent.ACTION_MOVE) {
+                if(editMode && editing>=0) {
+                    Control c=controls[editing];
+                    c.x=Math.max(0.04f,Math.min(0.96f,(e.getX()-dragDx)/getWidth()));
+                    c.y=Math.max(0.05f,Math.min(0.95f,(e.getY()-dragDy)/getHeight()));
+                    saveControl(c); invalidate(); return true;
+                }
+                Integer stickPointer=null;
+                for(java.util.Map.Entry<Integer,Integer> entry:pointers.entrySet())
+                    if(entry.getValue()==STICK) { stickPointer=entry.getKey(); break; }
+                if(stickPointer!=null) {
+                    int i=e.findPointerIndex(stickPointer);
+                    if(i>=0)updateStick(e.getX(i),e.getY(i));
+                }
+                publish(); return true;
+            }
+            if(action==MotionEvent.ACTION_POINTER_UP || action==MotionEvent.ACTION_UP) {
+                if(editMode) { editing=-1; }
+                else {
+                    pointers.remove(pointer);
+                    boolean stickHeld=pointers.containsValue(STICK);
+                    if(!stickHeld)normX=normY=0f;
+                    publish();
+                }
                 return true;
             }
-            publish();
-            return stickId >= 0 || accelId >= 0 || brakeId >= 0
-                    || action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL;
+            if(action==MotionEvent.ACTION_CANCEL) {
+                pointers.clear(); editing=-1; normX=normY=0f; publish(); return true;
+            }
+            return true;
         }
 
-        @Override
-        protected void onDraw(Canvas canvas) {
+        @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
-            float r = stickRadius();
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0x44333333);
-            canvas.drawCircle(stickCenterX(), stickCenterY(), r, paint);
-            paint.setColor(0x99ffffff);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(Math.max(2f, r * 0.045f));
-            canvas.drawCircle(stickCenterX(), stickCenterY(), r, paint);
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0xbbffffff);
-            float kx = stickId >= 0 ? stickX : stickCenterX();
-            float ky = stickId >= 0 ? stickY : stickCenterY();
-            canvas.drawCircle(kx, ky, r * 0.34f, paint);
-            drawButton(canvas, accelY(), "ACCELERATE", accelId >= 0);
-            drawButton(canvas, brakeY(), "BRAKE", brakeId >= 0);
+            for(Control c:controls) {
+                if(!c.visible)continue;
+                float r=radius(c),x=px(c),y=py(c);
+                int active=0;
+                for(Integer value:pointers.values()) if(value==(c.id==STICK?STICK:(c.id==ACCEL?ACCEL:(c.id==BRAKE?BRAKE:c.mapping)))) active=1;
+                paint.setStyle(Paint.Style.FILL);
+                int a=(int)(opacity*150);
+                paint.setColor(active!=0?0xcc55bb77:(a<<24)|0x00555555);
+                canvas.drawCircle(x,y,r,paint);
+                paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(Math.max(2*density,r*0.045f));
+                paint.setColor(0xccffffff); canvas.drawCircle(x,y,r,paint);
+                paint.setStyle(Paint.Style.FILL); paint.setColor(0xffffffff);
+                paint.setTextSize(Math.max(10*density,r*0.25f));
+                String label=c.id==STICK?"":c.label.toUpperCase(java.util.Locale.ROOT);
+                if(c.id==ACCEL)label="ACCEL";
+                if(c.id==BRAKE)label="BRAKE";
+                canvas.drawText(label,x,y+paint.getTextSize()*0.35f,paint);
+                if(editMode) { paint.setColor(0xffffcc55); canvas.drawCircle(x+r*0.72f,y-r*0.72f,4*density,paint); }
+            }
+            paint.setStyle(Paint.Style.FILL); paint.setColor(0xddffffff);
+            paint.setTextSize(24*density); canvas.drawText("⚙",getWidth()-30*density,34*density,paint);
         }
 
-        private void drawButton(Canvas canvas, float cy, String label, boolean pressed) {
-            float r = buttonRadius();
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(pressed ? 0xcc55bb77 : 0x77555555);
-            canvas.drawCircle(buttonX(), cy, r, paint);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(Math.max(2f, r * 0.05f));
-            paint.setColor(0xccffffff);
-            canvas.drawCircle(buttonX(), cy, r, paint);
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0xffffffff);
-            paint.setTextSize(Math.max(11f, r * 0.27f));
-            canvas.drawText(label, buttonX(), cy + r * 0.08f, paint);
-        }
-
-        @Override
-        protected void onDetachedFromWindow() {
-            nativeTouchState(0f, 0f, 0);
+        @Override protected void onDetachedFromWindow() {
+            nativeTouchState(0f,0f,0,0);
             super.onDetachedFromWindow();
         }
     }
-
+}
 }
