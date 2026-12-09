@@ -241,7 +241,7 @@ public class BmxActivity extends SDLActivity {
             "Button 7", "Button 8", "Button 9", "Button 10", "Button 11", "Button 12",
             "Button 13", "Button 14"
         };
-        private static final int[] DEFAULT_MAP = {-1,-1,-1,1,2,0,3,4,5,6,7,8,9};
+        private static final int[] DEFAULT_MAP = {-1,-1,-1,1,2,0,3,4,5,6,7,8,9,-1,-1};
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final SharedPreferences prefs;
         private final Control[] controls = new Control[NAMES.length];
@@ -407,7 +407,7 @@ public class BmxActivity extends SDLActivity {
             Spinner mapping=new Spinner(getContext());
             mapping.setAdapter(new ArrayAdapter<>(getContext(),android.R.layout.simple_spinner_dropdown_item,MAP_NAMES));
             mapping.setSelection(Math.max(0,Math.min(13,c.mapping))); box.addView(mapping);
-            if(c.id<=2) { mapLabel.setVisibility(View.GONE); mapping.setVisibility(View.GONE); }
+            if(c.id<=2 || c.id>=13) { mapLabel.setVisibility(View.GONE); mapping.setVisibility(View.GONE); }
             new AlertDialog.Builder(getContext()).setTitle(c.label).setView(box)
                 .setPositiveButton("Save",(d,w)->{
                     c.visible=shown.isChecked();
