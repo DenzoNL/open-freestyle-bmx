@@ -665,14 +665,9 @@ static void padRead(BmxPadSnapshot *s)
     s->family = gPad.family;
 #if defined(__ANDROID__)
     touchRead(&touchX, &touchY, &touchFlags, &touchButtons);
-    /*
-     * The game reads DirectInput rgbButtons for throttle/brake; its original input
-     * path ignores analogue trigger axes. Keep the trigger axes too for compatibility,
-     * but always publish the virtual trigger buttons at the game's expected DI indices.
-     * DI button 6 = brake (L2), DI button 7 = accelerate (R2).
-     */
-    if (touchFlags & 4) touchButtons |= (uint32_t)BIT(6);
-    if (touchFlags & 2) touchButtons |= (uint32_t)BIT(7);
+    /* Touch accelerate/brake are D-pad directions (Up / Down), never trigger buttons. */
+    if (touchFlags & 2) s->gamepadButtons |= BIT(SDL_GAMEPAD_BUTTON_DPAD_UP);
+    if (touchFlags & 4) s->gamepadButtons |= BIT(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
 #endif
     if (gPad.joystick == NULL) {
 #if defined(__ANDROID__)
@@ -681,8 +676,7 @@ static void padRead(BmxPadSnapshot *s)
         s->touchButtons = touchButtons;
         s->leftX = (int16_t)(touchX * 32767.0f);
         s->leftY = (int16_t)(touchY * 32767.0f);
-        s->leftTrigger = (touchFlags & 4) ? 32767 : 0;  /* brake -> L2 */
-        s->rightTrigger = (touchFlags & 2) ? 32767 : 0; /* accelerate -> R2 */
+        /* D-pad directions are also exposed through POV below. */
 #endif
         return;
     }
@@ -702,13 +696,11 @@ static void padRead(BmxPadSnapshot *s)
             }
         }
 #if defined(__ANDROID__)
-        /* Keep physical buttons, but let the virtual stick and triggers supplement them. */
+        /* Keep physical buttons, while the virtual stick and D-pad supplement them. */
         if (touchFlags & 1) {
             s->leftX = (int16_t)(touchX * 32767.0f);
             s->leftY = (int16_t)(touchY * 32767.0f);
         }
-        if (touchFlags & 4) s->leftTrigger = 32767;
-        if (touchFlags & 2) s->rightTrigger = 32767;
 #endif
         return;
     }
@@ -734,7 +726,7 @@ static void padRead(BmxPadSnapshot *s)
     }
 #if defined(__ANDROID__)
     /* Merge touch input with a connected pad: the on-screen stick overrides left-stick axes,
-     * while trigger buttons are ORed with physical trigger state. */
+     * and virtual Up / Down directions are ORed with the physical d-pad. */
     if (touchFlags & 1) {
         s->leftX = (int16_t)(touchX * 32767.0f);
         s->leftY = (int16_t)(touchY * 32767.0f);
@@ -743,19 +735,13 @@ static void padRead(BmxPadSnapshot *s)
             s->axes[1] = s->leftY;
         }
     }
-    if (touchFlags & 4) {
-        s->leftTrigger = 32767;
-        if (s->family == kBmxPadGeneric) {
-            s->touchButtons |= BIT(6);
-            if (s->buttonCount > 6) s->buttons[6] = 1;
-        }
-    }
     if (touchFlags & 2) {
-        s->rightTrigger = 32767;
-        if (s->family == kBmxPadGeneric) {
-            s->touchButtons |= BIT(7);
-            if (s->buttonCount > 7) s->buttons[7] = 1;
-        }
+        s->gamepadButtons |= BIT(SDL_GAMEPAD_BUTTON_DPAD_UP);
+        if (s->family == kBmxPadGeneric) s->hat |= SDL_HAT_UP;
+    }
+    if (touchFlags & 4) {
+        s->gamepadButtons |= BIT(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+        if (s->family == kBmxPadGeneric) s->hat |= SDL_HAT_DOWN;
     }
 #endif
 }
