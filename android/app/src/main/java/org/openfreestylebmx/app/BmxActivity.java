@@ -266,7 +266,7 @@ public class BmxActivity extends SDLActivity {
 
         TouchControlsView(BmxActivity activity) {
             super(activity);
-            prefs = activity.getSharedPreferences("touch-controls", MODE_PRIVATE);
+            prefs = activity.getSharedPreferences("touch-controls", BmxActivity.MODE_PRIVATE);
             density = getResources().getDisplayMetrics().density;
             setLayerType(View.LAYER_TYPE_HARDWARE, null);
             paint.setTextAlign(Paint.Align.CENTER);
@@ -433,9 +433,9 @@ public class BmxActivity extends SDLActivity {
                     editing=id; dragDx=x-px(controls[id]); dragDy=y-py(controls[id]);
                 } else {
                     Control c=controls[id];
-                    int value=id==STICK?STICK:(id==ACCEL?ACCEL:(id==BRAKE?BRAKE:c.mapping));
+                    int value=id==0?STICK:(id==1?ACCEL:(id==2?BRAKE:c.mapping));
                     pointers.put(pointer,value);
-                    if(id==STICK)updateStick(x,y);
+                    if(id==0)updateStick(x,y);
                 }
                 publish(); return true;
             }
@@ -477,7 +477,7 @@ public class BmxActivity extends SDLActivity {
                 if(!c.visible)continue;
                 float r=radius(c),x=px(c),y=py(c);
                 int active=0;
-                for(Integer value:pointers.values()) if(value==(c.id==STICK?STICK:(c.id==ACCEL?ACCEL:(c.id==BRAKE?BRAKE:c.mapping)))) active=1;
+                for(Integer value:pointers.values()) if(value==(c.id==0?STICK:(c.id==1?ACCEL:(c.id==2?BRAKE:c.mapping)))) active=1;
                 paint.setStyle(Paint.Style.FILL);
                 int a=(int)(opacity*150);
                 paint.setColor(active!=0?0xcc55bb77:(a<<24)|0x00555555);
@@ -486,9 +486,9 @@ public class BmxActivity extends SDLActivity {
                 paint.setColor(0xccffffff); canvas.drawCircle(x,y,r,paint);
                 paint.setStyle(Paint.Style.FILL); paint.setColor(0xffffffff);
                 paint.setTextSize(Math.max(10*density,r*0.25f));
-                String label=c.id==STICK?"":c.label.toUpperCase(java.util.Locale.ROOT);
-                if(c.id==ACCEL)label="ACCEL";
-                if(c.id==BRAKE)label="BRAKE";
+                String label=c.id==0?"":c.label.toUpperCase(java.util.Locale.ROOT);
+                if(c.id==1)label="ACCEL";
+                if(c.id==2)label="BRAKE";
                 canvas.drawText(label,x,y+paint.getTextSize()*0.35f,paint);
                 if(editMode) { paint.setColor(0xffffcc55); canvas.drawCircle(x+r*0.72f,y-r*0.72f,4*density,paint); }
             }
