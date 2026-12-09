@@ -231,10 +231,10 @@ public class BmxActivity extends SDLActivity {
      * independently of Android's physical-controller detection.
      */
     private static final class TouchControlsView extends View {
-        private static final int STICK = -1, ACCEL = -2, BRAKE = -3;
+        private static final int STICK = -1, ACCEL = -2, BRAKE = -3, LEFT = -4, RIGHT = -5;
         private static final String[] NAMES = {
             "Left stick", "↑", "↓", "A", "B", "X", "Y",
-            "L1", "R1", "L2", "R2", "Back", "Start"
+            "L1", "R1", "L2", "R2", "Back", "Start", "←", "→"
         };
         private static final String[] MAP_NAMES = {
             "Button 1", "Button 2", "Button 3", "Button 4", "Button 5", "Button 6",
@@ -251,6 +251,7 @@ public class BmxActivity extends SDLActivity {
         private float dragDx, dragDy;
         private float stickX, stickY, normX, normY;
         private float sensitivity = 1.0f, deadZone = 0.08f;
+        private int steeringMode; /* 0 = analog, 1 = direction buttons */
         private float opacity = 0.72f;
         private float density;
 
@@ -276,7 +277,7 @@ public class BmxActivity extends SDLActivity {
                 {0.83f,0.43f,0.065f}, {0.91f,0.52f,0.065f}, {0.75f,0.52f,0.065f},
                 {0.83f,0.61f,0.065f}, {0.16f,0.16f,0.060f}, {0.84f,0.16f,0.060f},
                 {0.28f,0.16f,0.060f}, {0.72f,0.16f,0.060f}, {0.43f,0.09f,0.052f},
-                {0.57f,0.09f,0.052f}
+                {0.57f,0.09f,0.052f}, {0.085f,0.78f,0.075f}, {0.255f,0.78f,0.075f}
             };
             for (int i=0;i<controls.length;i++) {
                 controls[i] = new Control(i, NAMES[i], positions[i][0], positions[i][1],
@@ -286,6 +287,7 @@ public class BmxActivity extends SDLActivity {
             opacity = prefs.getFloat("opacity", opacity);
             sensitivity = prefs.getFloat("sensitivity", sensitivity);
             deadZone = prefs.getFloat("deadZone", deadZone);
+            steeringMode = prefs.getInt("steeringMode", 0);
             nativeTouchState(0f,0f,0,0);
         }
 
@@ -308,8 +310,9 @@ public class BmxActivity extends SDLActivity {
 
         private void publish() {
             int flags=(pointers.containsValue(STICK)?1:0) |
-                ((pointers.containsValue(ACCEL) || (pointers.containsValue(STICK) && normY < -0.28f))?2:0) |
-                ((pointers.containsValue(BRAKE) || (pointers.containsValue(STICK) && normY > 0.28f))?4:0);
+                ((pointers.containsValue(ACCEL) || (pointers.containsValue(STICK) && steeringMode == 0 && normY < -0.28f))?2:0) |
+                ((pointers.containsValue(BRAKE) || (pointers.containsValue(STICK) && steeringMode == 0 && normY > 0.28f))?4:0) |
+                (pointers.containsValue(LEFT)?8:0) | (pointers.containsValue(RIGHT)?16:0);
             int buttons=0;
             for (Integer id : pointers.values()) {
                 if (id>=0 && id<32) buttons |= (1<<id);
@@ -322,13 +325,20 @@ public class BmxActivity extends SDLActivity {
             int best=-1;
             float bestDistance=Float.MAX_VALUE;
             for (Control c:controls) {
-                if (!c.visible) continue;
+                if (!isControlVisible(c)) continue;
                 float dx=x-px(c),dy=y-py(c);
                 float r=radius(c)*1.45f;
                 float d=dx*dx+dy*dy;
                 if (d<=r*r && d<bestDistance) { best=c.id; bestDistance=d; }
             }
             return best;
+        }
+
+        private boolean isControlVisible(Control c) {
+            if (!c.visible) return false;
+            if (c.id == 0) return steeringMode == 0;
+            if (c.id == 13 || c.id == 14) return steeringMode == 1;
+            return true;
         }
 
         private void updateStick(float x,float y) {
@@ -350,19 +360,29 @@ public class BmxActivity extends SDLActivity {
         }
 
         private void openSettings() {
-            final String[] items={"Toggle layout editing","Configure a control","Overall opacity",
+            final String[] items={"Toggle layout editing","Configure a control","Steering control mode","Overall opacity",
                 "Joystick sensitivity","Joystick dead zone","Save layout profile","Load layout profile","Reset layout"};
             new AlertDialog.Builder(getContext()).setTitle("Touch controls")
                 .setItems(items,(dialog,which)->{
                     if(which==0){ editMode=!editMode; editing=-1; invalidate(); }
                     else if(which==1) chooseControl();
-                    else if(which==2) adjustGlobal("Overlay opacity",opacity,0.15f,1.0f,"opacity");
-                    else if(which==3) adjustGlobal("Joystick sensitivity",sensitivity,0.25f,2.0f,"sensitivity");
-                    else if(which==4) adjustGlobal("Joystick dead zone",deadZone,0.0f,0.35f,"deadZone");
-                    else if(which==5) saveProfile();
-                    else if(which==6) loadProfile();
+                    else if(which==2) chooseSteeringMode();
+                    else if(which==3) adjustGlobal("Overlay opacity",opacity,0.15f,1.0f,"opacity");
+                    else if(which==4) adjustGlobal("Joystick sensitivity",sensitivity,0.25f,2.0f,"sensitivity");
+                    else if(which==5) adjustGlobal("Joystick dead zone",deadZone,0.0f,0.35f,"deadZone");
+                    else if(which==6) saveProfile();
+                    else if(which==7) loadProfile();
                     else resetLayout();
                 }).show();
+        }
+
+        private void chooseSteeringMode() {
+            final String[] modes={"Analog stick","Direction buttons (← / →)"};
+            new AlertDialog.Builder(getContext()).setTitle("Steering control mode").setSingleChoiceItems(modes,steeringMode,(d,which)->{
+                steeringMode=which;
+                prefs.edit().putInt("steeringMode",steeringMode).apply();
+                pointers.clear(); normX=normY=0f; publish(); d.dismiss();
+            }).setNegativeButton("Cancel",null).show();
         }
 
         private void chooseControl() {
@@ -423,7 +443,7 @@ public class BmxActivity extends SDLActivity {
                     String prefix="profile."+label+".";
                     SharedPreferences.Editor editor=prefs.edit();
                     editor.putFloat(prefix+"opacity",opacity).putFloat(prefix+"sensitivity",sensitivity)
-                        .putFloat(prefix+"deadZone",deadZone);
+                        .putFloat(prefix+"deadZone",deadZone).putInt(prefix+"steeringMode",steeringMode);
                     for(Control c:controls) {
                         String p=prefix+"control."+c.id+".";
                         editor.putFloat(p+"x",c.x).putFloat(p+"y",c.y).putFloat(p+"size",c.size)
@@ -457,8 +477,9 @@ public class BmxActivity extends SDLActivity {
                 opacity=prefs.getFloat(prefix+"opacity",opacity);
                 sensitivity=prefs.getFloat(prefix+"sensitivity",sensitivity);
                 deadZone=prefs.getFloat(prefix+"deadZone",deadZone);
+                steeringMode=prefs.getInt(prefix+"steeringMode",steeringMode);
                 prefs.edit().putFloat("opacity",opacity).putFloat("sensitivity",sensitivity)
-                    .putFloat("deadZone",deadZone).apply();
+                    .putFloat("deadZone",deadZone).putInt("steeringMode",steeringMode).apply();
                 invalidate();
             }).show();
         }
@@ -469,15 +490,15 @@ public class BmxActivity extends SDLActivity {
                 {0.83f,0.43f,0.065f}, {0.91f,0.52f,0.065f}, {0.75f,0.52f,0.065f},
                 {0.83f,0.61f,0.065f}, {0.16f,0.16f,0.060f}, {0.84f,0.16f,0.060f},
                 {0.28f,0.16f,0.060f}, {0.72f,0.16f,0.060f}, {0.43f,0.09f,0.052f},
-                {0.57f,0.09f,0.052f}
+                {0.57f,0.09f,0.052f}, {0.085f,0.78f,0.075f}, {0.255f,0.78f,0.075f}
             };
             for(Control c:controls) {
                 c.x=defaults[c.id][0]; c.y=defaults[c.id][1]; c.size=defaults[c.id][2];
                 c.visible=true; c.alpha=1.0f; c.mapping=DEFAULT_MAP[c.id]; saveControl(c);
             }
-            opacity=0.72f; sensitivity=1f; deadZone=0.08f;
+            opacity=0.72f; sensitivity=1f; deadZone=0.08f; steeringMode=0;
             prefs.edit().putFloat("opacity",opacity).putFloat("sensitivity",sensitivity)
-                .putFloat("deadZone",deadZone).apply();
+                .putFloat("deadZone",deadZone).putInt("steeringMode",steeringMode).apply();
             invalidate();
         }
 
@@ -492,9 +513,9 @@ public class BmxActivity extends SDLActivity {
                     editing=id; dragDx=x-px(controls[id]); dragDy=y-py(controls[id]);
                 } else {
                     Control c=controls[id];
-                    int value=id==0?STICK:(id==1?ACCEL:(id==2?BRAKE:c.mapping));
+                    int value=id==0?STICK:(id==1?ACCEL:(id==2?BRAKE:(id==13?LEFT:(id==14?RIGHT:c.mapping))));
                     pointers.put(pointer,value);
-                    if(id==0)updateStick(x,y);
+                    if(id==0 && steeringMode==0)updateStick(x,y);
                 }
                 publish(); return true;
             }
@@ -507,7 +528,7 @@ public class BmxActivity extends SDLActivity {
                 }
                 Integer stickPointer=null;
                 for(java.util.Map.Entry<Integer,Integer> entry:pointers.entrySet())
-                    if(entry.getValue()==STICK) { stickPointer=entry.getKey(); break; }
+                    if(entry.getValue()==STICK && steeringMode==0) { stickPointer=entry.getKey(); break; }
                 if(stickPointer!=null) {
                     int i=e.findPointerIndex(stickPointer);
                     if(i>=0)updateStick(e.getX(i),e.getY(i));
@@ -533,10 +554,10 @@ public class BmxActivity extends SDLActivity {
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
             for(Control c:controls) {
-                if(!c.visible)continue;
+                if(!isControlVisible(c))continue;
                 float r=radius(c),x=px(c),y=py(c);
                 int active=0;
-                for(Integer value:pointers.values()) if(value==(c.id==0?STICK:(c.id==1?ACCEL:(c.id==2?BRAKE:c.mapping)))) active=1;
+                for(Integer value:pointers.values()) if(value==(c.id==0?STICK:(c.id==1?ACCEL:(c.id==2?BRAKE:(c.id==13?LEFT:(c.id==14?RIGHT:c.mapping)))))) active=1;
                 paint.setStyle(Paint.Style.FILL);
                 int a=(int)(opacity*c.alpha*150);
                 paint.setColor(active!=0?(((int)(opacity*c.alpha*204))<<24)|0x0055bb77:(a<<24)|0x00555555);
@@ -546,7 +567,7 @@ public class BmxActivity extends SDLActivity {
                 paint.setColor(0xccffffff); canvas.drawCircle(x,y,r,paint);
                 paint.setStyle(Paint.Style.FILL); paint.setColor(0xffffffff);
                 paint.setTextSize(Math.max(10*density,r*0.25f));
-                String label=c.id==0?"":c.label.toUpperCase(java.util.Locale.ROOT);
+                String label=(c.id==0 && steeringMode==0)?"":c.label.toUpperCase(java.util.Locale.ROOT);
                 canvas.drawText(label,x,y+paint.getTextSize()*0.35f,paint);
                 if(editMode) { paint.setColor(0xffffcc55); canvas.drawCircle(x+r*0.72f,y-r*0.72f,4*density,paint); }
             }
