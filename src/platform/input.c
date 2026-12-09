@@ -665,7 +665,7 @@ static void padRead(BmxPadSnapshot *s)
     s->family = gPad.family;
 #if defined(__ANDROID__)
     touchRead(&touchX, &touchY, &touchFlags, &touchButtons);
-    /* Touch accelerate/brake are D-pad directions (Up / Down), never trigger buttons. */
+    /* Touch arrows and Up / Down are D-pad directions, never trigger buttons. */
     if (touchFlags & 2) {
         s->gamepadButtons |= BIT(SDL_GAMEPAD_BUTTON_DPAD_UP);
         s->touchDpad |= SDL_HAT_UP;
@@ -673,6 +673,14 @@ static void padRead(BmxPadSnapshot *s)
     if (touchFlags & 4) {
         s->gamepadButtons |= BIT(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
         s->touchDpad |= SDL_HAT_DOWN;
+    }
+    if (touchFlags & 8) {
+        s->gamepadButtons |= BIT(SDL_GAMEPAD_BUTTON_DPAD_LEFT);
+        s->touchDpad |= SDL_HAT_LEFT;
+    }
+    if (touchFlags & 16) {
+        s->gamepadButtons |= BIT(SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
+        s->touchDpad |= SDL_HAT_RIGHT;
     }
 #endif
     if (gPad.joystick == NULL) {
@@ -731,8 +739,7 @@ static void padRead(BmxPadSnapshot *s)
                            (SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_DPAD_LEFT) ? SDL_HAT_LEFT : 0));
     }
 #if defined(__ANDROID__)
-    /* Merge touch input with a connected pad: the on-screen stick overrides left-stick axes,
-     * and virtual Up / Down directions are ORed with the physical d-pad. */
+    /* Merge touch input with a connected pad: the on-screen stick / arrows supplement the physical pad. */
     if (touchFlags & 1) {
         s->leftX = (int16_t)(touchX * 32767.0f);
         s->leftY = (int16_t)(touchY * 32767.0f);
@@ -748,6 +755,14 @@ static void padRead(BmxPadSnapshot *s)
     if (touchFlags & 4) {
         s->gamepadButtons |= BIT(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
         if (s->family == kBmxPadGeneric) s->hat |= SDL_HAT_DOWN;
+    }
+    if (touchFlags & 8) {
+        s->gamepadButtons |= BIT(SDL_GAMEPAD_BUTTON_DPAD_LEFT);
+        if (s->family == kBmxPadGeneric) s->hat |= SDL_HAT_LEFT;
+    }
+    if (touchFlags & 16) {
+        s->gamepadButtons |= BIT(SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
+        if (s->family == kBmxPadGeneric) s->hat |= SDL_HAT_RIGHT;
     }
 #endif
 }
@@ -1003,7 +1018,7 @@ static BmxHresult BMX_WINAPI devGetDeviceState(BmxDiDevice *self, uint32_t size,
             if (gStick8Way && dpadNow == 0) {
                 (void)bmxPadApplyStick8Way(&pad, d->props, &state);
             }
-            if (gDpadSteering) {
+            if (gDpadSteering || pad.touchDpad != 0) {
                 static uint8_t lastDpad;
                 static int lines;
                 const uint8_t dpad = dpadNow;
