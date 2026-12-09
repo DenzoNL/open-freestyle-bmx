@@ -256,7 +256,7 @@ public class BmxActivity extends SDLActivity {
         private static final class Control {
             final int id;
             String label;
-            float x, y, size;
+            float x, y, size, alpha=1.0f;
             boolean visible = true;
             int mapping;
             Control(int id, String label, float x, float y, float size, int mapping) {
@@ -292,12 +292,13 @@ public class BmxActivity extends SDLActivity {
             c.x=prefs.getFloat("x"+c.id,c.x);
             c.y=prefs.getFloat("y"+c.id,c.y);
             c.size=prefs.getFloat("size"+c.id,c.size);
+            c.alpha=prefs.getFloat("alpha"+c.id,c.alpha);
             c.visible=prefs.getBoolean("visible"+c.id,c.visible);
             c.mapping=prefs.getInt("map"+c.id,c.mapping);
         }
         private void saveControl(Control c) {
             prefs.edit().putFloat("x"+c.id,c.x).putFloat("y"+c.id,c.y)
-                .putFloat("size"+c.id,c.size).putBoolean("visible"+c.id,c.visible)
+                .putFloat("size"+c.id,c.size).putFloat("alpha"+c.id,c.alpha).putBoolean("visible"+c.id,c.visible)
                 .putInt("map"+c.id,c.mapping).apply();
         }
         private float px(Control c) { return c.x*getWidth(); }
@@ -378,7 +379,7 @@ public class BmxActivity extends SDLActivity {
             size.setProgress(Math.max(0,Math.min(100,(int)(c.size*400)))); box.addView(size);
             TextView alphaLabel=new TextView(getContext()); alphaLabel.setText("Opacity"); box.addView(alphaLabel);
             SeekBar alpha=new SeekBar(getContext()); alpha.setMax(100);
-            alpha.setProgress((int)(opacity*100)); box.addView(alpha);
+            alpha.setProgress((int)(c.alpha*100)); box.addView(alpha);
             TextView mapLabel=new TextView(getContext()); mapLabel.setText("Game button mapping"); box.addView(mapLabel);
             Spinner mapping=new Spinner(getContext());
             mapping.setAdapter(new ArrayAdapter<>(getContext(),android.R.layout.simple_spinner_dropdown_item,MAP_NAMES));
@@ -388,9 +389,9 @@ public class BmxActivity extends SDLActivity {
                 .setPositiveButton("Save",(d,w)->{
                     c.visible=shown.isChecked();
                     c.size=Math.max(0.035f,size.getProgress()/400f);
-                    opacity=alpha.getProgress()/100f;
+                    c.alpha=alpha.getProgress()/100f;
                     if(c.id>=0)c.mapping=mapping.getSelectedItemPosition();
-                    saveControl(c); prefs.edit().putFloat("opacity",opacity).apply(); invalidate();
+                    saveControl(c); invalidate();
                 }).setNegativeButton("Cancel",null).show();
         }
 
@@ -484,8 +485,8 @@ public class BmxActivity extends SDLActivity {
                 int active=0;
                 for(Integer value:pointers.values()) if(value==(c.id==0?STICK:(c.id==1?ACCEL:(c.id==2?BRAKE:c.mapping)))) active=1;
                 paint.setStyle(Paint.Style.FILL);
-                int a=(int)(opacity*150);
-                paint.setColor(active!=0?0xcc55bb77:(a<<24)|0x00555555);
+                int a=(int)(opacity*c.alpha*150);
+                paint.setColor(active!=0?(((int)(opacity*c.alpha*204))<<24)|0x0055bb77:(a<<24)|0x00555555);
                 canvas.drawCircle(x,y,r,paint);
                 if(c.id==0) { paint.setColor(0xbbffffff); canvas.drawCircle(x+normX*r*0.62f,y+normY*r*0.62f,r*0.32f,paint); }
                 paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(Math.max(2*density,r*0.045f));
