@@ -306,7 +306,8 @@ public class BmxActivity extends SDLActivity {
 
         private void publish() {
             int flags=(pointers.containsValue(STICK)?1:0) |
-                (pointers.containsValue(ACCEL)?2:0) | (pointers.containsValue(BRAKE)?4:0);
+                ((pointers.containsValue(ACCEL) || (pointers.containsValue(STICK) && normY < -0.28f))?2:0) |
+                ((pointers.containsValue(BRAKE) || (pointers.containsValue(STICK) && normY > 0.28f))?4:0);
             int buttons=0;
             for (Integer id : pointers.values()) {
                 if (id>=0 && id<32) buttons |= (1<<id);
@@ -409,12 +410,16 @@ public class BmxActivity extends SDLActivity {
 
         private void resetLayout() {
             prefs.edit().clear().apply();
+            float[][] defaults = {
+                {0.16f,0.78f,0.145f}, {0.84f,0.70f,0.095f}, {0.84f,0.88f,0.095f},
+                {0.83f,0.43f,0.065f}, {0.91f,0.52f,0.065f}, {0.75f,0.52f,0.065f},
+                {0.83f,0.61f,0.065f}, {0.16f,0.16f,0.060f}, {0.84f,0.16f,0.060f},
+                {0.28f,0.16f,0.060f}, {0.72f,0.16f,0.060f}, {0.43f,0.09f,0.052f},
+                {0.57f,0.09f,0.052f}
+            };
             for(Control c:controls) {
-                c.x=c.id==STICK?0.16f:(c.id==ACCEL||c.id==BRAKE?0.84f:0.5f);
-                c.y=0.5f; c.visible=true;
-                c.size=c.id==STICK?0.145f:0.065f;
-                c.mapping=DEFAULT_MAP[c.id];
-                saveControl(c);
+                c.x=defaults[c.id][0]; c.y=defaults[c.id][1]; c.size=defaults[c.id][2];
+                c.visible=true; c.mapping=DEFAULT_MAP[c.id]; saveControl(c);
             }
             opacity=0.72f; sensitivity=1f; deadZone=0.08f;
             prefs.edit().putFloat("opacity",opacity).putFloat("sensitivity",sensitivity)
