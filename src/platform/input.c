@@ -665,6 +665,14 @@ static void padRead(BmxPadSnapshot *s)
     s->family = gPad.family;
 #if defined(__ANDROID__)
     touchRead(&touchX, &touchY, &touchFlags, &touchButtons);
+    /*
+     * The game reads DirectInput rgbButtons for throttle/brake; its original input
+     * path ignores analogue trigger axes. Keep the trigger axes too for compatibility,
+     * but always publish the virtual trigger buttons at the game's expected DI indices.
+     * DI button 6 = brake (L2), DI button 7 = accelerate (R2).
+     */
+    if (touchFlags & 4) touchButtons |= (uint32_t)BIT(6);
+    if (touchFlags & 2) touchButtons |= (uint32_t)BIT(7);
 #endif
     if (gPad.joystick == NULL) {
 #if defined(__ANDROID__)
