@@ -210,6 +210,11 @@ void bmxPadToJoyState(const BmxPadSnapshot *pad, const BmxDiAxisProps props[kDiA
         }
         break;
     }
+#if defined(__ANDROID__)
+    for (int i = 0; i < 32; ++i) {
+        if (pad->touchButtons & BIT(i)) out->buttons[i] = 0x80;
+    }
+#endif
 }
 
 int bmxPadApplyDpad(uint8_t dpad, const BmxDiAxisProps props[kDiAxes], BmxDiJoyState *state)
@@ -496,21 +501,23 @@ static void touchLock(void) { while (atomic_flag_test_and_set_explicit(&gTouchLo
 static void touchUnlock(void) { atomic_flag_clear_explicit(&gTouchLock, memory_order_release); }
 static float gTouchX, gTouchY;
 static int gTouchFlags;
+static uint32_t gTouchButtons;
 static int gTouchPadAvailable = 1;
 
-void bmxAndroidTouchState(float x, float y, int flags)
+void bmxAndroidTouchState(float x, float y, int flags, uint32_t buttons)
 {
     touchLock();
     gTouchX = x < -1.0f ? -1.0f : (x > 1.0f ? 1.0f : x);
     gTouchY = y < -1.0f ? -1.0f : (y > 1.0f ? 1.0f : y);
     gTouchFlags = flags;
+    gTouchButtons = buttons;
     touchUnlock();
 }
 
-static void touchRead(float *x, float *y, int *flags)
+static void touchRead(float *x, float *y, int *flags, uint32_t *buttons)
 {
     touchLock();
-    *x = gTouchX; *y = gTouchY; *flags = gTouchFlags;
+    *x = gTouchX; *y = gTouchY; *flags = gTouchFlags; *buttons = gTouchButtons;
     touchUnlock();
 }
 #else
@@ -653,15 +660,17 @@ static void padRead(BmxPadSnapshot *s)
 {
     float touchX = 0.0f, touchY = 0.0f;
     int touchFlags = 0;
+    uint32_t touchButtons = 0;
     memset(s, 0, sizeof *s);
     s->family = gPad.family;
 #if defined(__ANDROID__)
-    touchRead(&touchX, &touchY, &touchFlags);
+    touchRead(&touchX, &touchY, &touchFlags, &touchButtons);
 #endif
     if (gPad.joystick == NULL) {
 #if defined(__ANDROID__)
         /* A touch-only device uses the positional layout expected by the game's unknown-pad profile. */
         s->family = kBmxPadPositional;
+        s->touchButtons = touchButtons;
         s->leftX = (int16_t)(touchX * 32767.0f);
         s->leftY = (int16_t)(touchY * 32767.0f);
         s->leftTrigger = (touchFlags & 4) ? 32767 : 0;  /* brake -> L2 */
@@ -672,6 +681,7 @@ static void padRead(BmxPadSnapshot *s)
     if (gPad.family != kBmxPadGeneric) {
         SDL_Gamepad *const g = gPad.gamepad;
 
+        s->touchButtons = touchButtons;
         s->leftX = SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFTX);
         s->leftY = SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFTY);
         s->rightX = SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHTX);
@@ -694,6 +704,7 @@ static void padRead(BmxPadSnapshot *s)
 #endif
         return;
     }
+    s->touchButtons = touchButtons;
     s->axisCount = SDL_GetNumJoystickAxes(gPad.joystick);
     s->buttonCount = SDL_GetNumJoystickButtons(gPad.joystick);
     for (int i = 0; i < s->axisCount && i < kBmxPadMaxAxes; i++) {
@@ -1267,6 +1278,7 @@ void bmxInputReset(void)
     touchLock();
     gTouchX = gTouchY = 0.0f;
     gTouchFlags = 0;
+    gTouchButtons = 0;
     touchUnlock();
 #endif
 }
